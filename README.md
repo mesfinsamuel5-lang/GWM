@@ -3,7 +3,7 @@
 Standard-library Python backend + plain HTML/JS frontend. No installs needed.
 
 ## Run
-    ADMIN_TOKEN=choose-a-long-secret SUPPORT_CHAT_URL=https://t.me/your_support python3 app.py
+    ADMIN_TOKEN=samuelmesfinyalew SUPPORT_CHAT_URL=https://t.me/your_support python3 app.py
     # customers:  http://localhost:8000      admin review: http://localhost:8000/admin
     python3 -m unittest test_api test_wallet   # run tests
 
