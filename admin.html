@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GWM Admin</title>
+<style>
+body{font:15px system-ui,sans-serif;max-width:900px;margin:20px auto;padding:0 14px;background:#f5f6f5;color:#111}
+.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px;margin:12px 0}
+img{max-width:320px;max-height:240px;border:1px solid #ccc;margin:6px 8px 6px 0;background:#fff}
+button{padding:8px 14px;border:0;border-radius:6px;cursor:pointer;font-weight:600}
+.ok{background:#2e9e5b;color:#fff}.no{background:#c9473d;color:#fff}input{padding:8px;width:320px}
+</style></head><body>
+<h1>GWM Admin</h1>
+<div class="card">Admin token: <input id="tk" type="password"> <button onclick="saveTok()">Load</button></div>
+<h2>Pending KYC</h2><div id="kyc"></div>
+<h2>Pending deposits</h2><div id="dep"></div>
+<script>
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let T = sessionStorage.getItem('adm') || '';
+document.getElementById('tk').value = T;
+function saveTok(){ T = document.getElementById('tk').value; sessionStorage.setItem('adm', T); load(); }
+async function a(p, body){ const r = await fetch('/api/admin/'+p, {method: body?'POST':'GET', headers:{'X-Admin-Token':T,'Content-Type':'application/json'}, body: body?JSON.stringify(body):undefined});
+  const j = await r.json(); if(!r.ok) throw new Error(j.error); return j; }
+async function img(uid, w){ const r = await fetch(`/api/admin/kyc/${uid}/${w}`, {headers:{'X-Admin-Token':T}}); return URL.createObjectURL(await r.blob()); }
+async function load(){
+  try {
+    const k = await a('kyc'); const kd = document.getElementById('kyc'); kd.innerHTML = '';
+    for (const i of k.items) {
+      const d = document.createElement('div'); d.className = 'card';
+      d.innerHTML = `<b>${esc(i.name)}</b> +${esc(i.phone)}<br>Mother's name: <b>${esc(i.mother_name)}</b><br>
+        <img src="${await img(i.user_id,'id')}"><img src="${await img(i.user_id,'sig')}"><br>
+        <input placeholder="Note (shown on reject)" id="n${i.user_id}">
+        <button class="ok" onclick="kd(${i.user_id},true)">Approve</button> <button class="no" onclick="kd(${i.user_id},false)">Reject</button>`;
+      kd.appendChild(d);
+    }
+    if (!k.items.length) kd.innerHTML = '<div class="card">Nothing pending.</div>';
+    const p = await a('deposits'); const pd = document.getElementById('dep');
+    pd.innerHTML = p.items.map(i => `<div class="card">#${i.id} <b>${esc(i.name)}</b> +${esc(i.phone)} via <b>${esc(i.method)}</b>: <b>${(i.amount/100).toFixed(2)} Birr</b><br>
+      Approve only after you have seen the money arrive.<br>
+      <button class="ok" onclick="dd(${i.id},true)">Approve and credit</button> <button class="no" onclick="dd(${i.id},false)">Reject</button></div>`).join('') || '<div class="card">Nothing pending.</div>';
+  } catch(e){ alert(e.message); }
+}
+async function kd(id, ok){ await a('kyc/decide', {user_id:id, approve:ok, note: document.getElementById('n'+id).value}); load(); }
+async function dd(id, ok){ if(ok && !confirm('Confirm the payment has arrived?')) return; await a('deposits/decide', {id, approve:ok}); load(); }
+if (T) load();
+</script></body></html>

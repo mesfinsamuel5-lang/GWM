@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GWM Wallet</title>
+<style>
+:root{--bg:#0f1a14;--card:#16251c;--line:#24382c;--text:#eaf3ed;--mut:#93a89a;--acc:#f2b632;--ok:#3fbf7f;--bad:#e5645a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:16px 16px 90px}
+h1{font-size:22px;margin:8px 0 2px}h2{font-size:17px;margin:0 0 10px}
+.mut{color:var(--mut);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0d1712;color:var(--text);font-size:16px}
+button{cursor:pointer;border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:600;background:var(--acc);color:#1b1500}
+button.sec{background:#22362a;color:var(--text)}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.bal{font-size:34px;font-weight:700;color:var(--acc)}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.pill.approved{background:#12432b;color:var(--ok)}.pill.pending{background:#4a3b0c;color:var(--acc)}
+.pill.none,.pill.rejected{background:#4a1c18;color:var(--bad)}
+nav{position:fixed;bottom:0;left:0;right:0;background:#0b140f;border-top:1px solid var(--line);display:flex;justify-content:center}
+nav div{display:flex;max-width:520px;width:100%}
+nav button{flex:1;background:none;color:var(--mut);border-radius:0;padding:14px 4px;font-size:13px}
+nav button.on{color:var(--acc)}
+.banks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.bank{background:#22362a;color:var(--text);padding:12px 4px;font-size:14px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.bank i{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#1b1500;display:grid;place-items:center;font-style:normal;font-weight:800;font-size:13px}
+.bank.sel{outline:2px solid var(--acc)}
+.item{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.item:last-child{border:0}.pos{color:var(--ok)}.neg{color:var(--bad)}
+.msg{padding:10px 12px;border-radius:10px;margin:10px 0;font-size:14px}
+.msg.err{background:#4a1c18}.msg.ok{background:#12432b}
+canvas{background:#fff;border-radius:10px;width:100%;touch-action:none}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+const $ = s => document.querySelector(s);
+const fmt = c => (c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' Birr';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token = localStorage.getItem('gwm_token'), me = null, tab = 'home', flash = null;
+const ref = new URLSearchParams(location.search).get('ref') || localStorage.getItem('gwm_ref') || '';
+if (ref) localStorage.setItem('gwm_ref', ref);
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: {'Content-Type': 'application/json', ...(token ? {Authorization: 'Bearer ' + token} : {})},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json();
+  if (!r.ok) { if (r.status === 401 && token) logout(); throw new Error(j.error || 'Error'); }
+  return j;
+}
+function logout() { token = null; localStorage.removeItem('gwm_token'); me = null; render(); }
+function say(text, ok) { flash = {text, ok}; }
+function banner() { const f = flash; flash = null; return f ? `<div class="msg ${f.ok ? 'ok' : 'err'}">${esc(f.text)}</div>` : ''; }
+async function act(fn) { try { await fn(); } catch (e) { say(e.message); render(); } }
+
+/* ---------- auth ---------- */
+function authView(mode) {
+  $('#app').innerHTML = `<h1>GWM Wallet</h1><div class="mut">Send, save and earn with fee-funded rewards.</div>${banner()}
+  <div class="card" id="box">${mode === 'login' ? `
+    <h2>Log in</h2>
+    <label>Phone number</label><input id="ph" inputmode="tel" placeholder="09XXXXXXXX">
+    <label>Password</label><input id="pw" type="password">
+    <p><button id="go" style="width:100%">Log in</button></p>
+    <p class="mut">New here? <a href="#" id="sw">Create an account</a></p>` : `
+    <h2>Create account</h2>
+    <label>Full name</label><input id="nm">
+    <label>Phone number (one profile per number)</label><input id="ph" inputmode="tel" placeholder="09XXXXXXXX">
+    <div class="row" style="margin-top:8px"><button class="sec" id="otp">Send code</button></div>
+    <label>6-digit code</label><input id="code" inputmode="numeric" maxlength="6">
+    <label>Password (8+ characters)</label><input id="pw" type="password">
+    <label>Referral code (optional)</label><input id="rf" value="${esc(ref)}">
+    <p><button id="go" style="width:100%">Register</button></p>
+    <p class="mut">Have an account? <a href="#" id="sw">Log in</a></p>`}
+  </div>`;
+  $('#sw').onclick = e => { e.preventDefault(); authView(mode === 'login' ? 'register' : 'login'); };
+  if (mode === 'login') {
+    $('#go').onclick = () => act(async () => {
+      const r = await api('login', {phone: $('#ph').value, password: $('#pw').value});
+      token = r.token; localStorage.setItem('gwm_token', token); boot();
+    });
+  } else {
+    $('#otp').onclick = () => act(async () => {
+      const r = await api('otp', {phone: $('#ph').value});
+      alert(r.dev_code ? 'DEV MODE: your code is ' + r.dev_code : 'Code sent by SMS.');
+    });
+    $('#go').onclick = () => act(async () => {
+      const r = await api('register', {name: $('#nm').value, phone: $('#ph').value, otp: $('#code').value,
+        password: $('#pw').value, ref: $('#rf').value});
+      token = r.token; localStorage.setItem('gwm_token', token); localStorage.removeItem('gwm_ref'); boot();
+    });
+  }
+}
+
+/* ---------- main ---------- */
+async function boot() {
+  if (!token) return authView('login');
+  try { me = await api('me'); } catch (e) { return authView('login'); }
+  render();
+}
+function shell(inner) {
+  $('#app').innerHTML = `<div class="row"><div><h1>Hello, ${esc(me.name.split(' ')[0])}</h1>
+    <span class="pill ${me.kyc}">KYC: ${me.kyc}</span></div><button class="sec" style="flex:0" id="lo">Log out</button></div>
+    ${banner()}${inner}
+    <nav><div>${[['home','Home'],['deposit','Deposit'],['send','Send'],['kyc','KYC'],['hist','History']]
+      .map(([k,l]) => `<button class="${tab===k?'on':''}" data-t="${k}">${l}</button>`).join('')}</div></nav>`;
+  $('#lo').onclick = logout;
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+}
+async function render() {
+  if (!me) return boot();
+  me = await api('me').catch(() => me);
+  ({home: homeView, deposit: depositView, send: sendView, kyc: kycView, hist: histView})[tab]();
+}
+
+async function homeView() {
+  const {tasks} = await api('tasks');
+  const link = location.origin + '/?ref=' + me.referral_code;
+  shell(`<div class="card"><div class="mut">Balance</div><div class="bal">${fmt(me.balance)}</div></div>
+  <div class="card"><h2>Invite friends</h2>
+    <div class="mut">Share your link. When people you invite (and the people they invite) send money, you earn a bonus paid from the transaction fee, never from their deposits.</div>
+    <label>Your referral link</label><div class="row"><input id="lk" readonly value="${esc(link)}"><button class="sec" style="flex:0" id="cp">Copy</button></div>
+    <p class="mut">Friends invited: ${me.direct} &nbsp;|&nbsp; Whole team: ${me.team} &nbsp;|&nbsp; Earned: ${fmt(me.referral_earnings)}</p></div>
+  <div class="card"><h2>Daily tasks</h2>
+    ${tasks.map(t => `<div class="item"><span>${esc(t.label)}<br><span class="mut">Reward ${fmt(t.reward)}</span></span>
+      ${t.claimed ? '<span class="pill approved">Claimed</span>' : t.done ? `<button data-c="${t.key}">Claim</button>` : '<span class="pill pending">To do</span>'}</div>`).join('')}
+    <p class="mut">Rewards come from platform fee income and need a verified (KYC) account. Reset daily.</p></div>`);
+  $('#cp').onclick = () => { navigator.clipboard.writeText(link); say('Link copied', true); render(); };
+  document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => act(async () => {
+    await api('tasks/claim', {task: b.dataset.c}); say('Reward added to your wallet', true); render(); }));
+}
+
+async function depositView() {
+  const {methods} = await api('methods'); const {items} = await api('deposits');
+  let sel = null;
+  shell(`<div class="card"><h2>Deposit Birr</h2>
+    <div class="mut">Choose how you will pay. We open our customer support chat with your request filled in, and your wallet is credited after we confirm the payment.</div>
+    <label>Amount (Birr)</label><input id="am" inputmode="decimal" placeholder="e.g. 500">
+    <label>Payment method</label>
+    <div class="banks">${methods.map(m => `<button class="bank" data-m="${esc(m)}"><i>${esc(m.slice(0,2).toUpperCase())}</i>${esc(m)}</button>`).join('')}</div>
+    <p><button id="go" style="width:100%" disabled>Continue to support chat</button></p></div>
+  <div class="card"><h2>Your deposit requests</h2>${items.length ? items.map(d => `<div class="item"><span>#${d.id} ${esc(d.method)}</span>
+    <span>${fmt(d.amount)} <span class="pill ${d.status==='approved'?'approved':'pending'}">${esc(d.status)}</span></span></div>`).join('') : '<div class="mut">None yet.</div>'}</div>`);
+  const go = $('#go');
+  document.querySelectorAll('.bank').forEach(b => b.onclick = () => {
+    sel = b.dataset.m; document.querySelectorAll('.bank').forEach(x => x.classList.toggle('sel', x === b)); go.disabled = false; });
+  go.onclick = () => act(async () => {
+    const r = await api('deposit-request', {method: sel, amount: $('#am').value});
+    window.open(r.chat_url, '_blank', 'noopener'); say('Request #' + r.request_id + ' created. Finish the payment in the support chat.', true); render(); });
+}
+
+function sendView() {
+  shell(`<div class="card"><h2>Send money</h2>
+    <label>Receiver phone number</label><input id="ph" inputmode="tel" placeholder="09XXXXXXXX">
+    <label>Amount (Birr)</label><input id="am" inputmode="decimal">
+    <p class="mut">A 1% fee applies. Part of the fee funds referral bonuses.</p>
+    <button id="go" style="width:100%">Send</button></div>`);
+  $('#go').onclick = () => act(async () => {
+    await api('transfer', {phone: $('#ph').value, amount: $('#am').value}); say('Money sent', true); tab = 'home'; render(); });
+}
+
+function shrink(file, max = 1280) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = img.width * s; c.height = img.height * s;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', .85)); };
+    img.onerror = () => rej(new Error('Could not read the image')); img.src = url; });
+}
+function kycView() {
+  if (me.kyc === 'approved') return shell(`<div class="card"><h2>Verified</h2><div class="mut">Your identity is verified.</div></div>`);
+  if (me.kyc === 'pending') return shell(`<div class="card"><h2>Under review</h2><div class="mut">We received your documents and will review them shortly.</div></div>`);
+  shell(`<div class="card"><h2>Verify your identity (KYC)</h2>
+    ${me.kyc === 'rejected' ? '<div class="msg err">Your last submission was rejected. Please submit clear photos again.</div>' : ''}
+    <label>National ID photo (clear, all corners visible)</label><input id="idf" type="file" accept="image/*">
+    <label>Mother's name</label><input id="mn">
+    <label>Signature (draw with finger or mouse)</label><canvas id="sg" width="460" height="160"></canvas>
+    <div class="row" style="margin-top:8px"><button class="sec" id="clr">Clear signature</button></div>
+    <p class="mut">Your documents are sent over a private upload and seen only by verification staff.</p>
+    <button id="go" style="width:100%">Submit for verification</button></div>`);
+  const c = $('#sg'), x = c.getContext('2d'); let draw = false, inked = false;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.lineWidth = 3; x.lineCap = 'round'; x.strokeStyle = '#111';
+  const pos = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+  c.onpointerdown = e => { draw = true; const [a, b] = pos(e); x.beginPath(); x.moveTo(a, b); c.setPointerCapture(e.pointerId); };
+  c.onpointermove = e => { if (!draw) return; const [a, b] = pos(e); x.lineTo(a, b); x.stroke(); inked = true; };
+  c.onpointerup = () => draw = false;
+  $('#clr').onclick = () => { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); inked = false; };
+  $('#go').onclick = () => act(async () => {
+    const f = $('#idf').files[0]; if (!f) throw new Error('Choose your National ID photo');
+    if (!inked) throw new Error('Please sign in the box');
+    await api('kyc', {mother_name: $('#mn').value, id_image: await shrink(f), signature: c.toDataURL('image/png')});
+    say('Submitted. We will review it soon.', true); render(); });
+}
+
+const LABEL = {deposit:'Deposit',transfer_out:'Sent',transfer_in:'Received',fee:'Fee',referral_bonus:'Referral bonus',task_reward:'Task reward'};
+async function histView() {
+  const {items} = await api('history');
+  shell(`<div class="card"><h2>History</h2>${items.length ? items.map(i => `<div class="item"><span>${LABEL[i.kind]||esc(i.kind)}${i.level?` (level ${i.level})`:''}
+    <br><span class="mut">${new Date(i.created_at*1000).toLocaleString()}</span></span>
+    <span class="${i.amount>0?'pos':'neg'}">${i.amount>0?'+':''}${fmt(i.amount)}</span></div>`).join('') : '<div class="mut">No activity yet.</div>'}</div>`);
+}
+boot();
+</script>
+</body>
+</html>
